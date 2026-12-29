@@ -1,0 +1,143 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e703af3..2592836 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -3,7 +3,7 @@ val out = rootDir.resolve("build")
+ android {
+     namespace = "moe.n4tsu.ash"
+     compileSdk { version = release(37) { minorApiLevel = 1 } }
+-    defaultConfig { applicationId = "moe.n4tsu.ash"; minSdk = 31; targetSdk = 36; versionCode = 2; versionName = "0.2.0"; ndk { abiFilters += "arm64-v8a" } }
++    defaultConfig { applicationId = "moe.n4tsu.ash"; minSdk = 31; targetSdk = 36; versionCode = 3; versionName = "0.2.0-m06"; ndk { abiFilters += "arm64-v8a" } }
+     // the key the app on the phone was signed with: with another one Android would want it removed first, and HarmonyOS' data with it. build.sh sets these
+     signingConfigs { create("own") { val pass = System.getenv("DROIDMONY_KEY_PASS") ?: "android"; storeFile = file(System.getenv("DROIDMONY_KEY") ?: out.resolve("debug.jks").path); storePassword = pass; keyPassword = pass; keyAlias = System.getenv("DROIDMONY_KEY_ALIAS") ?: "msh" } }
+     buildTypes { configureEach { signingConfig = signingConfigs["own"]; isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro") } }
+diff --git a/app/src/main/java/moe/n4tsu/ash/Main.java b/app/src/main/java/moe/n4tsu/ash/Main.java
+index 57f4dad..b9df4c4 100644
+--- a/app/src/main/java/moe/n4tsu/ash/Main.java
++++ b/app/src/main/java/moe/n4tsu/ash/Main.java
+@@ -321,7 +321,9 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
+   void identity() throws IOException { File f = new File(root, "sys_prod/etc/param/hw_defaults.para"), o = new File(base, "hw_defaults.para"); if (f.exists()) { String own = Store.read(o); if (own.isEmpty()) java.nio.file.Files.copy(f.toPath(), o.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); else if (!own.equals(Store.read(f))) put(f, own); }
+     // the build number has a part for each package that belongs to a phone; those for the country and the preinstalled apps are not in the firmware's file, and HarmonyOS writes an error in their place if it is told they are there
+     f = new File(root, "sys_prod/etc/xml/compose_package_content.xml"); String x = Store.read(f); if (x.contains(">yes<") && !new File(root, "preload/etc/param/meta.para").exists()) put(f, x.replace(">yes<", ">no<"));
+-    f = new File(root, ".fake/proc/dsmm/dsl"); f.getParentFile().mkdirs(); put(f, droidmony.Identity.INSTANCE.first(Store.firmware(base, conf), conf, droidmony.Params.INSTANCE.parse(Store.read(Store.parameters(this, id)))));
++    boolean lightGlass = !conf.has(droidmony.Settings.GLASS) && (android.os.Build.MODEL.toUpperCase(Locale.ROOT).contains("M066") || android.os.Build.SOC_MODEL.toUpperCase(Locale.ROOT).contains("MT6835"));
++    droidmony.Settings eff = lightGlass ? new droidmony.Settings(conf.toString() + "glass=2\n") : conf;
++    f = new File(root, ".fake/proc/dsmm/dsl"); f.getParentFile().mkdirs(); put(f, droidmony.Identity.INSTANCE.first(Store.firmware(base, eff), eff, droidmony.Params.INSTANCE.parse(Store.read(Store.parameters(this, id)))));
+     f = new File(root, ".fake/proc/cmdline"); if (f.exists()) put(f, droidmony.Identity.INSTANCE.cmdline(Store.read(f), conf, zoneName(), Store.variant(root, conf), new File(root, "cust/hw/cn").isDirectory() ? "hw/cn" : "")); zone(); }
+   String name() { String n = conf.get(droidmony.Settings.NAME); return n.isEmpty() ? "HarmonyOS" : n; }
+   String zoneName() { String z = conf.get("zone"); return z.isEmpty() ? java.util.TimeZone.getDefault().getID() : z; }
+@@ -343,7 +345,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
+     // the setup guide without the pages of Huawei's anti-theft lock and recovery keys, at the owner's wish: they ask Huawei's own trusted apps, which this system does not have (README, "Setup guide")
+     f = new File(root, "sys_prod/etc/oobe"); if (pc) f.mkdirs(); if (f.isDirectory()) put(new File(f, "oobe_page.json"), "[{\"key\":\"activation_lock\",\"action\":\"delete\"},{\"key\":\"activation_lock_fail\",\"action\":\"delete\"},{\"key\":\"recover_key\",\"action\":\"delete\"},{\"key\":\"recovery_key_cloud\",\"action\":\"delete\"}]\n"); }
+   /** The runtime's helper, and the number it writes when it is ready; it says in its log why it ended if it does. */
+-  void helper() throws Exception { File said = new File(base, "run/d.log"), at = new File(base, "run/arena"); at.delete(); helper = run(said, rt, "-d", root.getPath()); Thread.sleep(400); long m = 0;
++  void helper() throws Exception { File said = new File(base, "run/d.log"), at = new File(base, "run/arena"); at.delete(); helper = run(said, rt, "-d", root.getPath()); Thread.sleep(50); long m = 0;
+     while (true) { boolean up = helper.isAlive(); byte[] b = new byte[8]; if (at.length() >= 8) try (RandomAccessFile a = new RandomAccessFile(at, "r")) { a.readFully(b); } m = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(); if (up && m != 0) break; if (!up) throw new IOException((Store.read(said).trim() + "\nlibmsh.so: exit " + helper.exitValue()).trim()); Thread.sleep(50); }
+     listen(m); }
+   /** For tests: a command in run/cmd (only this app and "run-as" can write there) is run inside HarmonyOS, its output goes to run/cmd.out. */
+diff --git a/drivers/display/composer.cc b/drivers/display/composer.cc
+index 43800a0..df943de 100644
+--- a/drivers/display/composer.cc
++++ b/drivers/display/composer.cc
+@@ -23,7 +23,7 @@ struct SyncInfo { char name[32]; int status; u32 flags,n,pad; u64 p; }; static s
+ static int mark(u64 seq){ return 33+(int)(seq%30); }
+ static bool is_fence(int fd,u64 seq,int*status){ SyncInfo i; memset(&i,0,sizeof i); if(ioctl(fd,_IOWR('>',4,SyncInfo),&i)||fcntl(fd,11)!=mark(seq))return false; *status=i.status; return true; }
+ static void reap(){ while(gt!=gh){ Given&g=given[gt&255]; int st=0; if(gh-gt<250&&g.at+16>frames)return; if(is_fence(g.fd,g.seq,&st)){ if(!st&&gh-gt<250)return; close(g.fd); } gt++; } }
+-static int hand(u64 seq){ reap();
++static int hand(u64 seq){ if(X.tl==TL_JM)return -1; reap();
+   int fd=seq_fd(seq); if(fd<0)return fd;
+   fcntl(fd,10,mark(seq));
+   given[gh++&255]={fd,seq,frames}; return fd; } // M is held
+@@ -32,11 +32,11 @@ static u64 vsync_last;
+ static void put(DMsg&m,const PL&p,int fence,int*fds,int&nf){ DLayer&d=m.l[m.n++]; memset(&d,0,sizeof d); d.ino=p.nb.off; memcpy(d.dst,p.dst,16); memcpy(d.crop,p.crop,16); d.alpha=(float)p.alpha/255; d.fmt=p.nb.fmt; d.flags=p.flags|(p.blend==0||p.nb.fmt==11||p.nb.fmt==3?2:0); d.color=p.color; d.fence=-1; if(fence>=0){ d.fence=nf; fds[nf++]=fence; } }
+ static void*show(void*){ pthread_mutex_lock(&M); for(;;){ while(qh==qt)pthread_cond_wait(&CV,&M); Frame f=Qf[qt&15]; pthread_mutex_unlock(&M); DMsg m; memset(&m,0,D_HEAD); m.type=D_SHOW; m.seq=f.seq; int fds[D_MAXL+1],nf=0;
+   if(f.n)for(u32 i=0;i<f.n;i++){ put(m,f.l[i],f.fences[i],fds,nf); m.l[m.n-1].over=f.over[i]; } else { PL p; memset(&p,0,sizeof p); p.nb=f.nb; p.dst[2]=SW; p.dst[3]=SH; p.crop[2]=(int)f.nb.w; p.crop[3]=(int)f.nb.h; p.alpha=255; p.flags=2; put(m,p,f.fence,fds,nf); m.l[0].over=f.over[0]; }
+-  if(!d_send(X.s,m,D_HEAD+m.n*sizeof(DLayer),fds,nf))seq_done(f.seq); for(int i=0;i<nf;i++)close(fds[i]); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); } return nullptr; }
++  if(!d_send(X.s,m,D_HEAD+m.n*sizeof(DLayer),fds,nf)){ seq_done(f.seq); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); continue; } for(int i=0;i<nf;i++)close(fds[i]); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); } return nullptr; }
+ static void tick(u64 t){ pthread_mutex_lock(&M); vsync_last=now(); auto f=vson?vb:nullptr; auto d=vbd; u32 s=++vseq; pthread_mutex_unlock(&M); if(f)f(s,t,d); }
+-static void*answers(void*){ DMsg m; while(d_recv(X.s,m,nullptr)){ if(m.type==D_VSYNC)tick(m.seq); else if(m.type==D_DONE)seq_done(m.seq); } LOG(6,"the app is gone"); for(;;){ seq_done(X.submits); usleep(100000); } return nullptr; }
++static void*answers(void*){ DMsg m; while(d_recv(X.s,m,nullptr)){ if(m.type==D_VSYNC)tick(m.seq); else if(m.type==D_DONE){ seq_done(m.seq); if(X.tl==TL_JM){ pthread_mutex_lock(&M); pthread_cond_broadcast(&CV); pthread_mutex_unlock(&M); } } } LOG(6,"the app is gone"); for(;;){ seq_done(X.submits); pthread_mutex_lock(&M); pthread_cond_broadcast(&CV); pthread_mutex_unlock(&M); usleep(100000); } return nullptr; }
+ static void*beat(void*){ for(;;){ usleep(50000); if(now()-vsync_last>200000000ull)tick(now()); } return nullptr; } // nothing on the screen: slowly on
+-static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz",SW,SH,HZ); } bool r=started; pthread_mutex_unlock(&M); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u",X.s,X.tl); return r?OK:FAIL; }
++static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz (fences: %{public}s)",SW,SH,HZ,X.tl==TL_JM?"kbase-jm":X.tl==TL_CSF?"kbase-csf":"kgsl"); } bool r=started; pthread_mutex_unlock(&M); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u, kbase step %{public}d",X.s,X.tl,X.mali.step); return r?OK:FAIL; }
+ #define DEV if(dev)return BAD
+ #define LAY(i) if(dev||!(i)||(i)>64||!L[i].used)return BAD; Layer&l=L[i]
+ struct Guard { Guard(){ pthread_mutex_lock(&M); } ~Guard(){ pthread_mutex_unlock(&M); } };
+@@ -87,6 +87,8 @@ EXPORT int Commit(u32 dev,int&fence){ DEV; fence=-1; pthread_mutex_lock(&M); Fra
+   else if(use_layer&&shown&&L[shown].used&&L[shown].has){ f.nb=L[shown].nb; f.over[0]=L[shown].over; f.fence=L[shown].fence; L[shown].fence=-1; } else if(hasfb){ f.nb=fb; for(u32 i=1;i<=64;i++)if(L[i].used&&L[i].over>f.over[0])f.over[0]=L[i].over; f.fence=fbfence; fbfence=-1; } else { pthread_mutex_unlock(&M); return OK; }
+   while(qh-qt==16)pthread_cond_wait(&CV,&M); f.seq=++X.submits; Qf[qh++&15]=f; if(!frames++)LOG(5,"first frame %{public}ux%{public}u format %{public}u",f.nb.w,f.nb.h,f.nb.fmt); pthread_cond_broadcast(&CV); fence=hand(f.seq); pthread_mutex_unlock(&M); return OK; }
+ // the buffer shown before is free once the frame of the latest commit is on the screen
+-EXPORT int GetDisplayReleaseFence(u32 dev,Vec<u32>&ids,Vec<int>&fds){ DEV; pthread_mutex_lock(&M); u32 n=0,k[64]; for(u32 i=1;i<=64;i++)if(L[i].used&&L[i].has)k[n++]=i; u64 s=X.submits; ids.resize(n); fds.resize(n); for(u32 i=0;i<n;i++){ ids.b[i]=k[i]; fds.b[i]=hand(s); } pthread_mutex_unlock(&M); return OK; }
++EXPORT int GetDisplayReleaseFence(u32 dev,Vec<u32>&ids,Vec<int>&fds){ DEV; pthread_mutex_lock(&M); u64 s=X.submits;
++  if(X.tl==TL_JM&&s>1&&__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)<s-1){ timespec ts; clock_gettime(CLOCK_REALTIME,&ts); ts.tv_nsec+=25000000; if(ts.tv_nsec>=1000000000){ ts.tv_sec++; ts.tv_nsec-=1000000000; } while(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)<s-1){ if(pthread_cond_timedwait(&CV,&M,&ts)==ETIMEDOUT)break; } }
++  u32 n=0,k[64]; for(u32 i=1;i<=64;i++)if(L[i].used&&L[i].has)k[n++]=i; ids.resize(n); fds.resize(n); for(u32 i=0;i<n;i++){ ids.b[i]=k[i]; fds.b[i]=hand(s); } pthread_mutex_unlock(&M); return OK; }
+ #define NOPE(n) EXPORT int n(...){ return UNSUPPORTED; }
+ NOPE(CreateVirtualDisplay) NOPE(DestroyVirtualDisplay) NOPE(SetVirtualDisplayBuffer) NOPE(FastPresent) NOPE(GetDisplayIdentificationData) NOPE(GetDisplayVCPFeature) NOPE(SetDisplayVCPFeature) NOPE(GetHardwareCursorStats) NOPE(EnableHardwareCursorStats) NOPE(UpdateHardwareCursor) NOPE(SetTunnelLayerBuffer) NOPE(SetTunnelLayerId) NOPE(SetTunnelLayerPosition) NOPE(SetTunnelLayerProperty) NOPE(CommitTunnelLayer) NOPE(SetDisplayOverlayResolution) NOPE(GetLayerColor) NOPE(GetLayerAlpha) NOPE(GetLayerSize) NOPE(GetLayerColorKey) NOPE(GetLayerPalette) NOPE(GetLayerCompression) NOPE(SetLayerReadback) NOPE(InvokeLayerCmd) NOPE(GetDumpInfo) NOPE(UpdateConfig)
+diff --git a/drivers/kbase.h b/drivers/kbase.h
+index 6c58e19..e380e3a 100644
+--- a/drivers/kbase.h
++++ b/drivers/kbase.h
+@@ -23,3 +23,6 @@ static bool kb_put(Kbase&k,KbCommand&c){ KbEnqueue e; memset(&e,0,sizeof e); e.a
+ static int kb_fence(Kbase&k,uint64_t seq){ KbWait w; memset(&w,0,sizeof w); w.at=(uint64_t)(uintptr_t)k.at; w.value=seq-1; w.op=1; w.type=1; KbCommand c; memset(&c,0,sizeof c); c.type=4; c.arg=(uint64_t)(uintptr_t)&w; c.n=1; if(!kb_put(k,c))return -1; // more than SEQ-1, 64 bits
+   KbFence f={-1,-1}; memset(&c,0,sizeof c); c.type=0; c.arg=(uint64_t)(uintptr_t)&f; if(!kb_put(k,c))return -1; return f.fd; }
+ static void kb_done(Kbase&k,uint64_t seq){ __atomic_store_n((uint64_t*)k.at,seq,__ATOMIC_SEQ_CST); ioctl(k.fd,_IO(0x80,44)); }
++// Job Manager Mali GPUs (v6-v9: Mali-G57, G68, G77, G78) use KBASE_IOCTL_VERSION_CHECK_JM (nr 0) instead of CSF (nr 52) and have no KCPU queues.
++static bool kb_is_jm(){ int fd=open("/dev/mali0",O_RDWR|O_CLOEXEC); if(fd<0)return false; KbVersion v={0,0}; bool ok=!ioctl(fd,_IOWR(0x80,0,KbVersion),&v)&&v.major>0; close(fd); return ok; }
++
+diff --git a/drivers/link.h b/drivers/link.h
+index 8574d93..3bfbf18 100644
+--- a/drivers/link.h
++++ b/drivers/link.h
+@@ -39,9 +39,10 @@ static bool up(){ if(X.s>=0)return true; Xl.lock(); if(X.s<0)X.s=d_connect(); Xl
+ static bool nb_from(const BufferHandle*h,NB*n){ struct stat st; if(!h||h->fd<0||fstat(h->fd,&st))return false; *n=NB{1,(u64)st.st_ino,(u64)h->size,(u32)h->width,(u32)h->height,(u32)h->stride,(u32)h->format,h->usage}; return true; }
+ // ---- fences ----
+ struct KtCreate { u64 seqno; u32 id,pad; }; struct KtVal { u64 seqno; u32 tl,pad; }; struct KtSignal { u64 p; u32 count,size; }; struct KtGet { u64 seqno; u32 tl; int fd; };
+-static bool fences(){ if(X.tl)return true; Xl.lock(); if(!X.tl){ if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC); KtCreate c={0,0,0}; if(X.kgsl>=0&&!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c))X.tl=c.id; if(!X.tl&&X.kgsl<0&&kb_start(X.mali))X.tl=~0u; } Xl.unlock(); return X.tl; }
+-static int seq_fd(u64 seq){ if(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq||!fences())return -1; if(X.mali.fd>=0){ Xl.lock(); int f=kb_fence(X.mali,seq); Xl.unlock(); return f; } KtGet g={seq,X.tl,-1}; if(ioctl(X.kgsl,_IOWR(9,0x5C,KtGet),&g))return -1; return g.fd; }
+-static void seq_done(u64 seq){ Xl.lock(); bool on=seq>X.done; if(on)__atomic_store_n(&X.done,seq,__ATOMIC_RELEASE); if(on&&X.mali.fd>=0)kb_done(X.mali,seq); Xl.unlock(); if(on&&X.kgsl>=0&&X.tl){ KtVal v={seq,X.tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
++static const u32 TL_CSF=~0u, TL_JM=~1u;
++static bool fences(){ if(X.tl)return true; Xl.lock(); if(!X.tl){ if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC); KtCreate c={0,0,0}; if(X.kgsl>=0&&!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c))X.tl=c.id; if(!X.tl&&X.kgsl<0){ if(kb_start(X.mali))X.tl=TL_CSF; else if(kb_is_jm())X.tl=TL_JM; } } Xl.unlock(); return X.tl!=0; }
++static int seq_fd(u64 seq){ if(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq||!fences()||X.tl==TL_JM)return -1; if(X.mali.fd>=0){ Xl.lock(); int f=kb_fence(X.mali,seq); Xl.unlock(); return f; } KtGet g={seq,X.tl,-1}; if(ioctl(X.kgsl,_IOWR(9,0x5C,KtGet),&g))return -1; return g.fd; }
++static void seq_done(u64 seq){ Xl.lock(); bool on=seq>X.done; if(on)__atomic_store_n(&X.done,seq,__ATOMIC_RELEASE); if(on&&X.mali.fd>=0)kb_done(X.mali,seq); Xl.unlock(); if(on&&X.kgsl>=0&&X.tl&&X.tl!=TL_CSF&&X.tl!=TL_JM){ KtVal v={seq,X.tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
+ // ---- buffers ----
+ struct HeapAlloc { u64 len; u32 fd,fd_flags; u64 heap_flags; };
+ static int heap_alloc(u64 n){ static int h=-1; if(h<0)h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); HeapAlloc a={(n+4095)&~4095ull,0,O_RDWR|O_CLOEXEC,0}; if(h<0||ioctl(h,_IOWR('H',0,HeapAlloc),&a))return -1; return (int)a.fd; }
+diff --git a/drivers/vulkan/icd.cc b/drivers/vulkan/icd.cc
+index 7789a80..3539af4 100644
+--- a/drivers/vulkan/icd.cc
++++ b/drivers/vulkan/icd.cc
+@@ -150,15 +150,22 @@ API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFenc
+   VkResult r=D(vkQueueBindSparse)(q,n,b,f);
+   if(!r)acq_commit(snap,dirty);
+   return r; }
+-API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){ static VkSemaphore ring[32]; static u32 at; static Lock l; VkPipelineStageFlags st[16]; for(auto&x:st)x=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; if(n>16)n=16; if(fd)*fd=-1; if(w)for(u32 i=0;i<n;i++)acq_clear(w[i]); l.lock(); VkSemaphore&s=ring[at++&31]; if(!s){ VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0}; if(D(vkCreateSemaphore)(dev0,&c,nullptr,&s))s=VK_NULL_HANDLE; }
+-  VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s}; VkResult r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE); if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(dev0,&g,fd); } l.unlock(); return r; }
++struct DevRing { VkDevice dev; VkSemaphore ring[32]; u32 at; }; static DevRing drings[16]; static int ndrings;
++struct QMap { VkQueue q; int slot; }; static QMap qmaps[64]; static int nqmaps; static Lock ql;
++static int dev_slot(VkDevice d){ int idx=-1; ql.lock(); for(int i=0;i<ndrings;i++)if(drings[i].dev==d){ idx=i; break; } if(idx<0&&ndrings<16){ idx=ndrings++; drings[idx].dev=d; } ql.unlock(); return idx; }
++static void q_bind(VkDevice d,VkQueue q){ if(!q)return; int idx=dev_slot(d); if(idx<0)return; ql.lock(); for(int i=0;i<nqmaps;i++)if(qmaps[i].q==q){ qmaps[i].slot=idx; ql.unlock(); return; } if(nqmaps<64)qmaps[nqmaps++]={q,idx}; ql.unlock(); }
++static int q_slot(VkQueue q){ ql.lock(); for(int i=0;i<nqmaps;i++)if(qmaps[i].q==q){ int s=qmaps[i].slot; ql.unlock(); return s; } int s=ndrings?0:-1; ql.unlock(); return s; }
++API void x_vkGetDeviceQueue(VkDevice d,u32 fam,u32 i,VkQueue*o){ D(vkGetDeviceQueue)(d,fam,i,o); if(o)q_bind(d,*o); }
++API void x_vkGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2*info,VkQueue*o){ auto go=D(vkGetDeviceQueue2); if(!go){ if(o)*o=VK_NULL_HANDLE; return; } go(d,info,o); if(o)q_bind(d,*o); }
++API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){ static Lock l; VkPipelineStageFlags st[16]; for(auto&x:st)x=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; if(n>16)n=16; if(fd)*fd=-1; if(w)for(u32 i=0;i<n;i++)acq_clear(w[i]); int slot=q_slot(q); VkDevice td=slot>=0?drings[slot].dev:dev0; l.lock(); VkSemaphore dummy=VK_NULL_HANDLE; VkSemaphore&s=slot>=0?drings[slot].ring[drings[slot].at++&31]:dummy; if(slot>=0&&!s){ VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0}; if(D(vkCreateSemaphore)(td,&c,nullptr,&s))s=VK_NULL_HANDLE; }
++  VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s}; VkResult r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE); if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(td,&g,fd); } l.unlock(); return r; }
+ API VkResult x_vkSetFrontWindowStatusHUAWEI(VkDevice,void*){ return VK_SUCCESS; }
+ // ---- instance and device ----
+ API VkResult x_vkCreateInstance(const VkInstanceCreateInfo*c,const VkAllocationCallbacks*a,VkInstance*o){ if(!load())return VK_ERROR_INCOMPATIBLE_DRIVER; VkResult r=((PFN_vkCreateInstance)tu_gipa(nullptr,"vkCreateInstance"))(c,a,o); if(!r)inst=*o; else LOG(6,"instance: %{public}d",r); return r; }
+ static const VkExtensionProperties own[]={{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}};
+ static const char*const need[]={"VK_KHR_external_memory_fd","VK_EXT_external_memory_dma_buf","VK_EXT_image_drm_format_modifier","VK_KHR_external_semaphore_fd","VK_KHR_external_fence_fd","VK_KHR_push_descriptor"};
+ API VkResult x_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p,const char*layer,u32*n,VkExtensionProperties*o){ auto f=I(vkEnumerateDeviceExtensionProperties); u32 k=0; VkResult r=f(p,layer,&k,nullptr); if(r)return r; VkExtensionProperties*t=(VkExtensionProperties*)calloc(k+2,sizeof(VkExtensionProperties)); f(p,layer,&k,t); memcpy(t+k,own,sizeof own); k+=2; if(!o)*n=k; else { u32 c=*n<k?*n:k; memcpy(o,t,c*sizeof *t); *n=c; r=c<k?VK_INCOMPLETE:VK_SUCCESS; } free(t); return r; }
+-API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){ VkDeviceCreateInfo k=*c; const char**e=(const char**)calloc(k.enabledExtensionCount+16,sizeof(char*)); u32 n=0; for(u32 i=0;i<c->enabledExtensionCount;i++)if(!strstr(c->ppEnabledExtensionNames[i],"_OHOS_")&&!strstr(c->ppEnabledExtensionNames[i],"_HUAWEI_"))e[n++]=c->ppEnabledExtensionNames[i]; for(auto*s:need){ bool have=false; for(u32 i=0;i<n;i++)have|=!strcmp(e[i],s); if(!have)e[n++]=s; } k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e; tu_gdpa=I(vkGetDeviceProcAddr); VkResult r=I(vkCreateDevice)(p,&k,a,o); if(!r){ if(!dev0)dev0=*o; } else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); } free(e); return r; }
++API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){ VkDeviceCreateInfo k=*c; const char**e=(const char**)calloc(k.enabledExtensionCount+16,sizeof(char*)); u32 n=0; for(u32 i=0;i<c->enabledExtensionCount;i++)if(!strstr(c->ppEnabledExtensionNames[i],"_OHOS_")&&!strstr(c->ppEnabledExtensionNames[i],"_HUAWEI_"))e[n++]=c->ppEnabledExtensionNames[i]; for(auto*s:need){ bool have=false; for(u32 i=0;i<n;i++)have|=!strcmp(e[i],s); if(!have)e[n++]=s; } k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e; tu_gdpa=I(vkGetDeviceProcAddr); VkResult r=I(vkCreateDevice)(p,&k,a,o); if(!r){ if(!dev0)dev0=*o; dev_slot(*o); } else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); } free(e); return r; }
+ #include "blur.h"
+ // ---- entry points ----
+ // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
+@@ -181,7 +188,7 @@ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const ch
+ // 0 for the renderer, because with a tile size it leaves out everything between several changed places and counts on an addition of Huawei's to keep it.
+ // When the clock and the text cursor changed together, the box around both lost its icons, texts and windows.
+ API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; if(rs<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; rs=strstr(b,"render_service")!=nullptr; } if(rs)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
+-static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
++static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
+  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
+ static PFN_vkVoidFunction look(const char*n){ for(auto&e:mine)if(!strcmp(e.n,n))return e.f; return nullptr; }
+ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance i,const char*n){ if(!n||!load())return nullptr; if(auto f=look(n))return f; return tu_gipa(i,n); }
